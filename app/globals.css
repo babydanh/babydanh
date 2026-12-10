@@ -81,3 +81,28 @@
 .clock-dot{width:7px;height:7px;border-radius:50%;background:#5ef2a0;box-shadow:0 0 8px #5ef2a0}
 .stats-corner{top:auto!important;bottom:0!important}
 @media(max-width:700px){.site-clock small{display:none}}
+
+/* Controls for the object in close-up: the music player, the PC power switch, the desk lamp. */
+.focus-panel{position:fixed;left:50%;bottom:clamp(20px,6vh,54px);z-index:25;transform:translateX(-50%);display:flex;align-items:center;gap:14px;max-width:calc(100vw - 28px);padding:10px 16px;border:1px solid var(--accent);background:rgba(7,11,16,.86);color:#dbe8ec;font:9px var(--mono);letter-spacing:.1em;text-transform:uppercase;white-space:nowrap}
+.focus-panel b{font-weight:500;color:var(--accent)}
+.focus-panel button{padding:6px 10px;border:1px solid rgba(218,242,247,.22);background:none;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;transition:color .2s,border-color .2s}
+.focus-panel button:hover,.focus-panel button:focus-visible{color:#f4fbfc;border-color:var(--accent);outline:none}
+.focus-panel .volume-control{display:inline-flex}
+.focus-panel kbd{color:#617680;font:inherit}
+@media(max-width:700px){.focus-panel{flex-wrap:wrap;justify-content:center;gap:8px;white-space:normal}}
+.focus-back{position:fixed;left:clamp(14px,5vw,72px);top:clamp(96px,14vh,140px);z-index:25;display:inline-flex;align-items:center;gap:10px;min-height:44px;padding:0 16px;border:1px solid var(--accent);background:rgba(7,11,16,.86);color:#dbe8ec;font:10px var(--mono);letter-spacing:.12em;text-transform:uppercase;cursor:pointer;transition:color .2s,background .2s}
+.focus-back span{font-size:15px;color:var(--accent)}
+.focus-back kbd{color:#617680;font:inherit}
+.focus-back:hover,.focus-back:focus-visible{color:#f4fbfc;background:rgba(7,11,16,.96);outline:none}
+.header-volume{display:none;align-items:center;gap:8px;color:#8da0a8;font:9px var(--mono);letter-spacing:.1em}
+.header-volume input{width:clamp(56px,6vw,90px);accent-color:var(--accent)}
+@media(min-width:1600px){.header-volume{display:inline-flex}}
+@media(max-width:960px){.focus-back{top:clamp(118px,16vh,150px)}}
+@media(max-width:850px){.focus-back kbd{display:none}}
+/* Loading screen: covers the page until the model is in and its shaders are compiled, then fades away. */
+.site-loader{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(14px,2.5vh,22px);padding:24px;background:radial-gradient(ellipse at center,#0a1018 0%,#02030a 70%);color:#dbe8ec;font:10px var(--mono);letter-spacing:.14em;text-transform:uppercase;transition:opacity .7s ease,visibility .7s}
+.site-loader.is-leaving{opacity:0;visibility:hidden;pointer-events:none}
+.loader-brand{margin:0;color:#ffd6ec;font:700 clamp(2.4rem,9vw,4.6rem) var(--mono);letter-spacing:.02em;text-transform:none;text-shadow:0 0 12px #ff4d8d,0 0 34px rgba(255,77,141,.55)}
+.loader-bar{width:min(320px,72vw);height:2px;overflow:hidden;background:rgba(218,242,247,.14)}
+.loader-bar i{display:block;height:100%;background:var(--accent);transform-origin:left;transition:transform .3s ease}
+.loader-status{margin:0;color:#8da0a8}

@@ -1,7 +1,7 @@
 'use client';
 
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Stats, useGLTF } from '@react-three/drei';
+import { Canvas, createPortal, useFrame, useThree } from '@react-three/fiber';
+import { Preload, Stats, useGLTF, useProgress } from '@react-three/drei';
 import { Bloom, EffectComposer, ToneMapping } from '@react-three/postprocessing';
 import { ToneMappingMode } from 'postprocessing';
 import { Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
@@ -9,6 +9,8 @@ import * as THREE from 'three';
 import { herdrScene } from './herdrView';
 import MiniOffice from './office/MiniOffice';
 import { usePresence } from './office/usePresence';
+import { fade, keyHue } from './controls';
+import Setup, { LEFT_MONITOR, MAIN_MONITOR, PC_CASE, PORTABLE_MONITOR, POWER_BUTTON, showScreen } from './Setup';
 
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || '';
 const MODEL_URL = `${BASE_PATH}/models/desk.glb`;
@@ -22,23 +24,38 @@ const PRESENCE_URL = process.env.NEXT_PUBLIC_PRESENCE_URL; // unset: the office 
 
 // Camera stations around the desk (meters, Y up). Each chapter looks at one prop group.
 const CHAPTER_CAMERA = {
-  boot: { position: [0.8, 0.75, 2.0], look: [0.08, 0.15, -0.1], fov: 30 },
-  hub: { position: [0.45, 0.62, 1.55], look: [0.1, 0.14, -0.05], fov: 30 },
-  map: { position: [0.16, 0.3, 0.9], look: [0.26, 0.31, -0.3], fov: 32 },
-  loadout: { position: [-0.2, 0.34, 0.85], look: [0.26, 0.31, -0.3], fov: 32 },
-  contact: { position: [0.7, 0.34, 0.7], look: [0.27, 0.3, -0.3], fov: 32 },
+  boot: { position: [0.4, 1.0, 2.4], look: [-0.35, 0.2, 0.0], fov: 36 },
+  hub: { position: [-0.3, 0.85, 2.0], look: [-0.45, 0.22, 0.05], fov: 38 },
+  map: { position: [0.06, 0.44, 0.95], look: [0.12, 0.415, -0.27], fov: 32 },
+  loadout: { position: [-0.85, 0.62, 1.4], look: [-0.55, 0.28, -0.1], fov: 40 },
+  contact: { position: [0.66, 0.46, 0.75], look: [0.12, 0.415, -0.27], fov: 32 },
   // Close over the office on the right of the desk, in front of the monitor stand.
   office: { position: [0.49, 0.28, 0.36], look: [0.49, 0.005, -0.125], fov: 30 },
   // Close-ups the visitor reaches by clicking an object; they are not stations on the scroll loop.
-  screen: { position: [0.247, 0.27, 0.47], look: [0.247, 0.255, -0.28], fov: 30 },
-  laptop: { position: [-0.22, 0.22, 0.48], look: [-0.22, 0.06, 0.03], fov: 30 },
+  screen: { position: [0.12, 0.43, 0.47], look: [0.12, 0.415, -0.27], fov: 30 },
+  laptop: { position: [-0.5, 0.4, 1.0], look: [-1.07, 0.15, 0.5], fov: 32 },
   keyboard: { position: [0.1, 0.2, 0.36], look: [0.1, 0.01, 0.06], fov: 30 },
+  pc: { position: [-0.62, 0.6, 0.85], look: [-1.08, 0.2, -0.15], fov: 36 },
+  code: { position: [-0.158, 0.455, 0.578], look: [-0.45, 0.44, -0.22], fov: 30 },
+  player: { position: [0.12, 0.3, 0.5], look: [0.12, 0.11, -0.2], fov: 30 },
+  lamp: { position: [-0.3, 0.38, 0.42], look: [-0.82, 0.22, -0.13], fov: 40 },
+  mouse: { position: [0.5, 0.24, 0.42], look: [0.34, 0.02, 0.06], fov: 30 },
+  notebook: { position: [-0.5, 0.34, 0.62], look: [-0.62, 0.01, 0.2], fov: 32 },
 };
 
 // Invisible boxes over the clickable objects. Raycasting these is far cheaper than raycasting the model.
+// 'power' is not a close-up: it is the PC's power button, which works from any view.
+const monitorTarget = (key, { position, rotation, size }) => ({ key, position, rotation, size: [size[0] + 0.02, size[1] + 0.02, 0.05] });
 const FOCUS_TARGETS = [
-  { key: 'screen', position: [0.247, 0.255, -0.28], size: [0.56, 0.33, 0.05] },
-  { key: 'laptop', position: [-0.22, 0.08, 0.02], size: [0.32, 0.17, 0.26] },
+  monitorTarget('screen', MAIN_MONITOR),
+  monitorTarget('code', LEFT_MONITOR),
+  monitorTarget('player', PORTABLE_MONITOR),
+  { key: 'pc', position: [PC_CASE.position[0], PC_CASE.position[1] + PC_CASE.size[1] / 2, PC_CASE.position[2]], size: PC_CASE.size },
+  { key: 'power', position: [POWER_BUTTON[0], POWER_BUTTON[1], POWER_BUTTON[2] + 0.01], size: [0.04, 0.03, 0.03] },
+  { key: 'lamp', position: [-0.8, 0.2, -0.17], size: [0.12, 0.4, 0.34] },
+  { key: 'mouse', position: [0.34, 0.025, 0.06], size: [0.11, 0.05, 0.15] },
+  { key: 'notebook', position: [-0.625, 0.012, 0.216], size: [0.29, 0.03, 0.2] },
+  { key: 'laptop', position: [-1.09, 0.12, 0.52], size: [0.36, 0.26, 0.36] },
   { key: 'keyboard', position: [0.098, 0.015, 0.058], size: [0.35, 0.04, 0.16] },
   { key: 'office', position: [0.49, 0.03, -0.125], size: [0.35, 0.06, 0.215] },
 ];
@@ -85,7 +102,6 @@ const SCREEN_PAGES = {
 const SCREEN_W = 1600;
 const SCREEN_H = 925;
 const LABEL_W = 330;
-const MONITOR_SIZE = [0.545, 0.315];
 const LOG_LINES = 5;
 const LOG_REPAINT_MS = 1500;
 // The laptop panel is a bare quad with no UVs, so a plane of the same size is laid over it.
@@ -281,16 +297,44 @@ function drawScreen(ctx, page, art = {}) {
 
 // Outer LED strips baked into the model, and the laptop's decorative bars (its screen is painted instead); all hidden.
 const HIDDEN_LEDS = ['mat_edge_f', 'mat_edge_l', 'mon_leg_line', 'lt_lines_c', 'lt_lines_p', 'lt_lines_v'];
-// Materials that cycle through the rainbow in lockstep and blink: [name, base emissive intensity].
-const RGB_MATERIALS = [['s75_strip_cyan', 3], ['s75_strip_green', 3], ['s75_glow', 1.6], ['lt_backlight', 3]];
+// Keyboard lighting. The backlight is a texture laid under the keys: a soft pool of light round every switch,
+// coloured by a rainbow that drifts slowly across the board. The two edge strips keep their own colour at a low glow.
+const KEY_STRIPS = ['s75_strip_cyan', 's75_strip_green'];
+const KEY_STRIP_GLOW = 0.7;
+const KEY_GLOW = 0.8;
+const KEY_MAP = [512, 224];
+// Radius of the pool of light round each switch corner, as a share of the keyboard width.
+const KEY_POOL = 0.017;
+const KEY_REPAINT_S = 0.1;
+const KEY_HUE_STOPS = 8;
+// The laptop keys are lit a steady soft white.
+const LAPTOP_BACKLIGHT = { color: '#cfdcff', glow: 0.8 };
+const LAMP_GLOW = 3;
+const LAMP_LIGHT = 1.1;
 
-// Make room for the office: the keyboard and mouse slide left, the pencil cup slides right. [node name prefix, metres along x]
-const DESK_SHIFTS = [['s75_', -0.035], ['mouse', -0.035], ['stationery_supplies_', 0.06]];
+// Baked desk and monitor, replaced by the L desk and arm-mounted monitors in Setup.
+const REPLACED = ['desk', 'mon_back', 'mon_screen', 'mon_legs', 'mon_neck', 'mon_tips'];
+// [node name prefix, [dx, dy, dz] metres]. Room for the office: the keyboard and mouse slide left, the pencil cup right.
+// Room for the left monitor: the sticky notes move above the PC, the sign above the monitors.
+const DESK_SHIFTS = [
+  ['s75_', [-0.035, 0, 0]], ['mouse', [-0.035, 0, 0]], ['stationery_supplies_', [0.06, 0, 0]],
+  ['sticky', [-0.62, 0.22, 0]], ['sign', [0, 0.19, 0]],
+];
 
-// Desk lamp: aim the shade (local axis pivot -> shade centre) at the desk instead of out of the room.
-const LAMP_AXIS = new THREE.Vector3(0.159, -0.095, 0.19).normalize();
-const LAMP_BULB = [-0.683, 0.364, -0.265];
-const LAMP_AIM = new THREE.Vector3(-0.15, 0.02, 0.05);
+// Rigs: every part whose name starts with one of `parts` hangs under one group that sits at `position` and is turned
+// by `yaw` about `pivot` (a point of the model).
+// The laptop and its stand leave the main desk for the L return, turned so the screen faces the chair.
+const LAPTOP_RIG = { name: 'laptop_rig', parts: ['lt_', 'st_'], pivot: new THREE.Vector3(-0.25, 0, 0.03), position: [-1.07, 0, 0.54], yaw: 0.68 };
+// The desk lamp stands between the PC and the left monitor, turned so its arm folds back towards the wall and its
+// head hangs forward over the notebook. The pivot is the foot of its pin.
+const LAMP_RIG = { name: 'lamp_rig', parts: ['b_geo_'], pivot: new THREE.Vector3(-0.606, 0, -0.304), position: [-0.8, 0, -0.16], yaw: Math.PI / 3 };
+// The model's lamp is a clamp lamp with a bare pin, so it gets a weighted base: [radius, height] points of its profile.
+const LAMP_BASE = { name: 'lamp_base', profile: [[0, 0], [0.062, 0], [0.062, 0.008], [0.055, 0.014], [0.02, 0.017], [0.015, 0.036], [0, 0.036]] };
+// Where a point of the model ends up once its rig has moved it.
+const rigged = ({ pivot, position, yaw }, point) => new THREE.Vector3(...point).sub(pivot).applyAxisAngle(THREE.Object3D.DEFAULT_UP, yaw).add(new THREE.Vector3(...position));
+// Bulb centre and a point further down the shade's axis, both measured on the model.
+const LAMP_BULB = rigged(LAMP_RIG, [-0.684, 0.363, -0.265]);
+const LAMP_AIM = rigged(LAMP_RIG, [-0.819, -0.022, -0.055]);
 
 // ---- README page: the whole profile README painted on the monitor, laid out once and scrolled by `scroll` pixels.
 const README_VIEW_H = CARD.h - 64;
@@ -453,11 +497,77 @@ function paintable(width, height) {
   return { canvas, texture };
 }
 
-function Desk({ chapter, logRef, focusRef, scrollRef, blocks, presenceRef }) {
+// Gather the rig's parts under one group, creating it on first use. Positions always come from the remembered base,
+// so running this again (the model is cached, effects can run twice) changes nothing.
+function applyRig(scene, nodes, { name, parts, pivot, position, yaw }) {
+  let rig = scene.getObjectByName(name);
+  if (!rig) {
+    rig = new THREE.Group();
+    rig.name = name;
+    scene.add(rig);
+  }
+  rig.position.set(...position);
+  rig.rotation.set(0, yaw, 0);
+  Object.entries(nodes).forEach(([nodeName, node]) => {
+    if (!parts.some((prefix) => nodeName.startsWith(prefix))) return;
+    node.userData.basePosition ??= node.position.clone();
+    node.position.copy(node.userData.basePosition).sub(pivot);
+    if (node.parent !== rig) rig.add(node);
+  });
+  return rig;
+}
+
+// The keyboard backlight texture. `mask` holds a white pool of light round every switch, painted once from the
+// switch mesh; `paint(t)` fills the texture with the rainbow at time t and multiplies it by the mask.
+function keyBacklight(switches, plate) {
+  const [width, height] = KEY_MAP;
+  const { canvas, texture } = paintable(width, height);
+  texture.flipY = false; // the model's UVs follow the glTF convention
+  const mask = document.createElement('canvas');
+  mask.width = width;
+  mask.height = height;
+  const pen = mask.getContext('2d');
+  pen.fillStyle = '#000';
+  pen.fillRect(0, 0, width, height);
+  pen.globalCompositeOperation = 'lighter';
+  // The plate's UVs run 0..1 across its bounding box: u along x, v along z.
+  plate.computeBoundingBox();
+  const { min, max } = plate.boundingBox;
+  const radius = KEY_POOL * width;
+  const corners = switches.attributes.position;
+  for (let i = 0; i < corners.count; i += 1) {
+    const x = ((corners.getX(i) - min.x) / (max.x - min.x)) * width;
+    const y = ((corners.getZ(i) - min.z) / (max.z - min.z)) * height;
+    const pool = pen.createRadialGradient(x, y, 0, x, y, radius);
+    pool.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+    pool.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    pen.fillStyle = pool;
+    pen.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  }
+  const ctx = canvas.getContext('2d');
+  const paint = (t) => {
+    const rainbow = ctx.createLinearGradient(0, 0, width, 0);
+    for (let stop = 0; stop <= KEY_HUE_STOPS; stop += 1) {
+      const u = stop / KEY_HUE_STOPS;
+      rainbow.addColorStop(u, `hsl(${Math.round(keyHue(u, t) * 360)} 100% 55%)`);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = rainbow;
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.drawImage(mask, 0, 0);
+    texture.needsUpdate = true;
+  };
+  return { texture, paint, painted: -Infinity };
+}
+
+function Desk({ chapter, logRef, focusRef, scrollRef, blocks, presenceRef, power, fx, music }) {
   const { scene, nodes, materials } = useGLTF(MODEL_URL);
-  const screen = nodes.mon_screen;
   const laptop = nodes.lt_display;
   const wallLed = useRef(null);
+  const lampLight = useRef(null);
+  const sleepScreen = useRef(null);
+  const keyLight = useRef(null);
   const lampTarget = useMemo(() => {
     const target = new THREE.Object3D();
     target.position.copy(LAMP_AIM);
@@ -477,32 +587,43 @@ function Desk({ chapter, logRef, focusRef, scrollRef, blocks, presenceRef }) {
   const calm = useMemo(prefersCalm, []);
 
   useEffect(() => {
-    HIDDEN_LEDS.forEach((name) => { if (nodes[name]) nodes[name].visible = false; });
+    [...HIDDEN_LEDS, ...REPLACED].forEach((name) => { if (nodes[name]) nodes[name].visible = false; });
     // The model is cached and this effect can run twice, so shift from the remembered original position.
     Object.entries(nodes).forEach(([name, node]) => {
       const shift = DESK_SHIFTS.find(([prefix]) => name.startsWith(prefix));
       if (!shift) return;
-      node.userData.baseX ??= node.position.x;
-      node.position.x = node.userData.baseX + shift[1];
+      node.userData.basePosition ??= node.position.clone();
+      node.position.copy(node.userData.basePosition).add(new THREE.Vector3(...shift[1]));
     });
+    applyRig(scene, nodes, LAPTOP_RIG);
+    const lamp = applyRig(scene, nodes, LAMP_RIG);
+    if (!lamp.getObjectByName(LAMP_BASE.name)) {
+      const base = new THREE.Mesh(
+        new THREE.LatheGeometry(LAMP_BASE.profile.map(([radius, y]) => new THREE.Vector2(radius, y)), 40),
+        new THREE.MeshStandardMaterial({ color: '#1b1c21', roughness: 0.45, metalness: 0.5 }),
+      );
+      base.name = LAMP_BASE.name;
+      lamp.add(base);
+    }
     // The wall bar shares its material with the sign, so give it its own to recolour.
     const bar = nodes.neon_back_p;
     if (bar) {
       wallLed.current = bar.material.clone();
       bar.material = wallLed.current;
     }
-    // Keyboard underglow: drop the baked gradient so every LED shows the same cycling colour.
-    if (materials.s75_glow) {
-      materials.s75_glow.emissiveMap = null;
+    // Keyboard: the plate under the keys gets the animated backlight texture, the strips a low steady glow.
+    if (materials.s75_glow && nodes.s75_switches && nodes.s75_glow) {
+      keyLight.current ??= keyBacklight(nodes.s75_switches.geometry, nodes.s75_glow.geometry);
+      materials.s75_glow.emissiveMap = keyLight.current.texture;
+      materials.s75_glow.emissive.set('#ffffff');
       materials.s75_glow.needsUpdate = true;
     }
-    // Turn the desk lamp bulb on and swing the head towards the desk.
-    if (materials.desk_lamp_arm_01_light) materials.desk_lamp_arm_01_light.emissiveIntensity = 3;
-    const aim = LAMP_AIM.clone().sub(new THREE.Vector3(...LAMP_BULB)).normalize();
-    ['b_geo_lamp-head', 'b_geo_lamp-head-button'].forEach((name) => {
-      if (nodes[name]) nodes[name].quaternion.setFromUnitVectors(LAMP_AXIS, aim);
-    });
-  }, [nodes, materials]);
+    KEY_STRIPS.forEach((name) => materials[name]?.emissive.copy(materials[name].color));
+    if (materials.lt_backlight) {
+      materials.lt_backlight.emissive.set(LAPTOP_BACKLIGHT.color);
+      materials.lt_backlight.emissiveIntensity = LAPTOP_BACKLIGHT.glow;
+    }
+  }, [scene, nodes, materials]);
 
   const paintReadme = useCallback(() => {
     const { canvas, texture } = pages.readme;
@@ -598,16 +719,21 @@ function Desk({ chapter, logRef, focusRef, scrollRef, blocks, presenceRef }) {
     } else {
       readmeShown.current = 0; // the next visit starts at the top, like the scroll offset does
     }
-    if (screenMaterial.current) screenMaterial.current.map = (reading ? pages.readme : pages[chapter] || pages.hub).texture;
+    const { power: on, lamp: lit } = fx.current;
+    // The main monitor hangs off the PC: it dims with it and sleeps when it is off.
+    if (screenMaterial.current && sleepScreen.current) showScreen(screenMaterial.current, (reading ? pages.readme : pages[chapter] || pages.hub).texture, sleepScreen.current, on);
     const t = calm ? 0 : clock.elapsedTime;
-    // ~0.6 Hz soft blink, never fully dark.
+    const keys = keyLight.current;
+    if (keys && on > 0 && t - keys.painted >= KEY_REPAINT_S) {
+      keys.paint(t);
+      keys.painted = calm ? Infinity : t; // without motion the wave is painted once
+    }
+    if (materials.s75_glow) materials.s75_glow.emissiveIntensity = KEY_GLOW * on;
+    KEY_STRIPS.forEach((name) => { if (materials[name]) materials[name].emissiveIntensity = KEY_STRIP_GLOW * on; });
+    if (materials.desk_lamp_arm_01_light) materials.desk_lamp_arm_01_light.emissiveIntensity = LAMP_GLOW * lit;
+    if (lampLight.current) lampLight.current.intensity = LAMP_LIGHT * lit;
+    // ~0.6 Hz soft blink of the wall bar, never fully dark.
     const blink = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * 3.9));
-    RGB_MATERIALS.forEach(([name, base]) => {
-      const material = materials[name];
-      if (!material) return;
-      material.emissive.setHSL((t * 0.15) % 1, 1, 0.5);
-      material.emissiveIntensity = base * blink;
-    });
     const wall = wallLed.current;
     if (!wall) return;
     wall.emissive.setHSL((t * 0.15 + 0.5) % 1, 1, 0.5);
@@ -618,28 +744,16 @@ function Desk({ chapter, logRef, focusRef, scrollRef, blocks, presenceRef }) {
     <>
       <primitive object={scene} />
       <primitive object={lampTarget} />
-      <spotLight color="#ffd9a0" intensity={2} angle={0.7} penumbra={0.9} decay={2} distance={3} position={LAMP_BULB} target={lampTarget} />
-      {screen && (
-        // Same pose as the monitor panel, then tilt so +Y is screen-up and +Z is the screen normal.
-        <group position={screen.position} quaternion={screen.quaternion}>
-          <group rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0]}>
-            <mesh>
-              <planeGeometry args={MONITOR_SIZE} />
-              <meshBasicMaterial ref={screenMaterial} map={pages.hub.texture} toneMapped={false} />
-            </mesh>
-          </group>
-        </group>
-      )}
-      {laptop && (
-        // The panel's visible side faces local -Y and its top edge is local +Z, so turn the plane a quarter about X.
-        <group position={laptop.position} quaternion={laptop.quaternion}>
-          <group rotation={[Math.PI / 2, 0, 0]} position={[0, -0.002, 0.11075]}>
-            <mesh>
-              <planeGeometry args={LAPTOP_SIZE} />
-              <meshBasicMaterial map={laptopPage.texture} toneMapped={false} />
-            </mesh>
-          </group>
-        </group>
+      <spotLight ref={lampLight} color="#ffd9a0" intensity={LAMP_LIGHT} angle={0.7} penumbra={0.9} decay={2} distance={3} position={LAMP_BULB} target={lampTarget} />
+      <Setup mainScreen={pages.hub.texture} mainScreenRef={screenMaterial} sleepRef={sleepScreen} deskMaterial={nodes.desk?.material} wallMaterial={nodes.wall?.material} power={power} fx={fx} music={music} />
+      {laptop && createPortal(
+        // A child of the panel node, so it follows the laptop wherever the rig puts it. The panel's visible side faces
+        // local -Y and its top edge is local +Z, so turn the plane a quarter about X.
+        <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, -0.002, 0.11075]}>
+          <planeGeometry args={LAPTOP_SIZE} />
+          <meshBasicMaterial map={laptopPage.texture} toneMapped={false} />
+        </mesh>,
+        laptop,
       )}
     </>
   );
@@ -684,10 +798,11 @@ function Rig({ scenes, progressRef, focusRef, pointerRef }) {
 // Hover shows a pointer; a click asks the shell to zoom to that object.
 function FocusTargets({ onFocus }) {
   const dom = useThree((state) => state.gl.domElement);
-  return FOCUS_TARGETS.map(({ key, position, size }) => (
+  return FOCUS_TARGETS.map(({ key, position, rotation, size }) => (
     <mesh
       key={key}
       position={position}
+      rotation={rotation}
       onClick={(event) => { event.stopPropagation(); onFocus(key); }}
       onPointerOver={(event) => { event.stopPropagation(); dom.style.cursor = 'pointer'; }}
       onPointerOut={() => { dom.style.cursor = ''; }}
@@ -698,8 +813,31 @@ function FocusTargets({ onFocus }) {
   ));
 }
 
-function Scene({ chapter, scenes, progressRef, focusRef, scrollRef, blocks, pointerRef, onFocus }) {
+// Mounted once the model is in: after Preload has compiled every shader and two frames have drawn, the scene is
+// ready to show without a first-frame hitch.
+function Ready({ onReady }) {
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(onReady); });
+    return () => cancelAnimationFrame(frame);
+  }, [onReady]);
+  return null;
+}
+
+// Download progress (0..100) of the model and textures, for the loading screen outside the canvas.
+function LoadProgress({ onProgress }) {
+  const { progress } = useProgress();
+  useEffect(() => { onProgress(progress); }, [progress, onProgress]);
+  return null;
+}
+
+function Scene({ chapter, scenes, progressRef, focusRef, scrollRef, blocks, pointerRef, onFocus, power, lampOn, music, onReady }) {
   const calm = useMemo(prefersCalm, []);
+  // Eased 0..1 values of the two switches; everything that dims reads them each frame.
+  const fx = useRef({ power: power ? 1 : 0, lamp: lampOn ? 1 : 0 });
+  useFrame((_, delta) => {
+    fx.current.power = fade(fx.current.power, power, delta);
+    fx.current.lamp = fade(fx.current.lamp, lampOn, delta);
+  });
   const presenceRef = usePresence(PRESENCE_URL);
   const logRef = useRef([]);
   const onLog = useCallback((entry) => {
@@ -715,7 +853,9 @@ function Scene({ chapter, scenes, progressRef, focusRef, scrollRef, blocks, poin
       <pointLight color="#ff4d8d" intensity={0.35} distance={2.5} position={[0.8, 0.3, -0.25]} />
       <Rig scenes={scenes} progressRef={progressRef} focusRef={focusRef} pointerRef={pointerRef} />
       <Suspense fallback={null}>
-        <Desk chapter={chapter} logRef={logRef} focusRef={focusRef} scrollRef={scrollRef} blocks={blocks} presenceRef={presenceRef} />
+        <Desk chapter={chapter} logRef={logRef} focusRef={focusRef} scrollRef={scrollRef} blocks={blocks} presenceRef={presenceRef} power={power} fx={fx} music={music} />
+        <Preload all />
+        <Ready onReady={onReady} />
       </Suspense>
       <MiniOffice active={chapter === 'office'} calm={calm} onLog={onLog} presenceRef={presenceRef} />
       <FocusTargets onFocus={onFocus} />
@@ -730,12 +870,13 @@ function Scene({ chapter, scenes, progressRef, focusRef, scrollRef, blocks, poin
 
 useGLTF.preload(MODEL_URL);
 
-export default function ExperienceCanvas({ chapter, scenes, progressRef, focusRef, scrollRef, blocks, pointerRef, onFocus }) {
+export default function ExperienceCanvas({ chapter, scenes, progressRef, focusRef, scrollRef, blocks, pointerRef, onFocus, power, lampOn, music, onReady, onProgress }) {
   return (
     <div className="experience-canvas" aria-hidden="true">
+      <LoadProgress onProgress={onProgress} />
       <div className="canvas-vignette" />
       <Canvas camera={{ position: CHAPTER_CAMERA.boot.position, fov: CHAPTER_CAMERA.boot.fov, near: 0.05, far: 20 }} dpr={[0.75, 1]} onPointerMissed={() => onFocus(null)} frameloop="always" performance={{ min: 0.5, max: 1, debounce: 220 }} gl={{ antialias: false, alpha: true, powerPreference: 'high-performance', stencil: false, depth: true }}>
-        <Scene chapter={chapter} scenes={scenes} progressRef={progressRef} focusRef={focusRef} scrollRef={scrollRef} blocks={blocks} pointerRef={pointerRef} onFocus={onFocus} />
+        <Scene chapter={chapter} scenes={scenes} progressRef={progressRef} focusRef={focusRef} scrollRef={scrollRef} blocks={blocks} pointerRef={pointerRef} onFocus={onFocus} power={power} lampOn={lampOn} music={music} onReady={onReady} />
       </Canvas>
     </div>
   );
